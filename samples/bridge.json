@@ -1,0 +1,27 @@
+{
+  "shift_id": "bridge-day",
+  "recordings": [
+    {
+      "revision_id": "bridge-mandarin-1",
+      "title": "桥史普通话",
+      "segments": [
+        {"number": 1, "start_ms": 0, "end_ms": 1200, "source": "mandarin-arch"},
+        {"number": 2, "start_ms": 1200, "end_ms": 2000, "source": "mandarin-ferry"}
+      ]
+    },
+    {
+      "revision_id": "bridge-cantonese-1",
+      "title": "桥史粤语",
+      "segments": [
+        {"number": 1, "start_ms": 0, "end_ms": 900, "source": "cantonese-arch"},
+        {"number": 2, "start_ms": 900, "end_ms": 1800, "source": "cantonese-ferry"}
+      ]
+    }
+  ],
+  "audio": {
+    "mandarin-arch": "石桥建于清末。",
+    "mandarin-ferry": "河湾原有渡口。",
+    "cantonese-arch": "條石橋係清末起嘅。",
+    "cantonese-ferry": "河灣以前有個渡頭。"
+  }
+}
