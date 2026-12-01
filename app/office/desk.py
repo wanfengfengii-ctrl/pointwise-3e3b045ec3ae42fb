@@ -8,6 +8,8 @@ from pathlib import Path
 from app.catalog import editions, preview, recordings
 from app.closing import books, lookup as closing, shifts
 from app.closing.sources import collect_shift_sources
+from app.credit import listen as credit
+from app.credit import store as credit_store
 from app.install import deliveries, orders as install_orders
 from app.install.copies import install
 from app.office import open_editions, orders, permits, reconcile
@@ -47,7 +49,8 @@ def initialize(root):
     sample = read_sample()
     office = _database(root, 'office')
     create_schema(office, (recordings.SCHEMA, preview.SCHEMA, editions.SCHEMA, shifts.SCHEMA,
-                           books.SCHEMA, open_editions.SCHEMA, orders.SCHEMA, OFFICE_LINK_SCHEMA))
+                           books.SCHEMA, open_editions.SCHEMA, orders.SCHEMA, OFFICE_LINK_SCHEMA,
+                           credit_store.OFFICE_SCHEMA))
     with transaction(office) as db:
         db.execute('INSERT OR IGNORE INTO shifts VALUES (?, ?, NULL)', (sample['shift_id'], 'open'))
         for packet in sample['recordings']:
@@ -60,7 +63,9 @@ def initialize(root):
     for station in STATIONS:
         path = _database(root, station)
         create_schema(path, (STATION_SCHEMA, install_orders.SCHEMA, deliveries.SCHEMA,
-                             local_store.SCHEMA, journal.SCHEMA, receipts.SCHEMA))
+                             local_store.SCHEMA, journal.SCHEMA, receipts.SCHEMA,
+                             credit_store.STATION_GROUP_SCHEMA, credit_store.STATION_PLAY_SCHEMA,
+                             credit_store.STATION_CLAIM_SCHEMA))
         with transaction(path) as db:
             db.execute('INSERT OR IGNORE INTO station_identity VALUES (?, ?)', (station, keys[station]))
 
@@ -103,7 +108,7 @@ class Desk:
             '/play': self.play, '/permit': self.permit, '/void-draft': self.void_draft,
             '/execute': self.execute, '/local-outcome': self.local_outcome, '/lookup': self.lookup,
             '/link': self.link, '/station-events': self.station_events, '/book': self.book,
-            '/shift': self.shift,
+            '/shift': self.shift, '/listen-credit': self.listen_credit,
         }
 
     @staticmethod
@@ -255,6 +260,58 @@ class Desk:
         self.play_shift = active
         return asdict(shift)
 
+    def listen_credit(self, body):
+        action = text(body.get('action'), 'action')
+        if action not in credit.ACTIONS:
+            raise Problem('unknown_action', 404)
+        if action == 'open':
+            return self._credit_open(body)
+        station = _station(body)
+        secret = self.keys[station]
+        shift_open = self.play_shift is not None
+        path = _database(self.root, station)
+        with transaction(path) as db:
+            _station_key(db, station)
+            if action == 'play':
+                return credit.play_credit(db, body, station, secret, shift_open)
+            if action == 'status':
+                return credit.status_credit(db, body, station, secret)
+            result = credit.claim_credit(db, body, station, secret, shift_open)
+        if isinstance(result, tuple):
+            payload, http_status = result
+            return {'__http_status__': http_status, **payload}
+        return result
+
+    def _credit_open(self, body):
+        with transaction(self.office) as db:
+            opened = credit.open_group(
+                db, body, self.keys, lambda station: _online(db, station),
+                self._confirmed_credit_stations(db))
+            group_id = opened['group_id']
+            manifest = opened['manifest']
+            station_keys = opened.pop('station_keys')
+            shift_id = credit_store.get_office_group(db, group_id)['shift_id']
+        for station in STATIONS:
+            with transaction(_database(self.root, station)) as db:
+                if credit_store.get_station_group(db, group_id) is None:
+                    _station_key(db, station)
+                    credit_store.save_station_group(db, {
+                        'group_id': group_id, 'shift_id': shift_id,
+                        'edition_id': manifest['edition_id'], 'revision_id': manifest['revision_id'],
+                        'manifest': manifest, 'station': station,
+                        'peer_station': 'west' if station == 'east' else 'east',
+                        'peer_key': station_keys['west' if station == 'east' else 'east'],
+                    })
+        return {'status': 'opened', 'group_id': group_id}
+
+    @staticmethod
+    def _confirmed_credit_stations(db):
+        def stations(edition_id):
+            rows = db.execute(
+                'SELECT copy_id FROM confirmed_copies WHERE edition_id = ?', (edition_id,))
+            return {row['copy_id'].split(':', 1)[0] for row in rows}
+        return stations
+
 
 def _reject_constant(value):
     raise ValueError(value)
@@ -278,7 +335,7 @@ def serve(root, port=8000):
                 except (ValueError, RecursionError) as error:
                     raise Problem('invalid_json') from error
                 result = desk.dispatch(self.path, object_value(body, 'body'))
-                status = 200
+                status = result.pop('__http_status__', 200) if isinstance(result, dict) else 200
             except Problem as problem:
                 result = {'error': problem.code, **problem.details}
                 status = problem.http_status

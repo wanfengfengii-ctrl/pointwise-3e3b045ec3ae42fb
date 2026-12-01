@@ -5,5 +5,5 @@
   "start": ["python3", "-B", "listen_credit_fixture.py", "serve", "--host", "${POINTWISE_HOST}", "--port", "${POINTWISE_PORT}"],
   "readiness_path": "/health",
   "verify": ["python3", "-B", "check_project.py"],
-  "demo": ["python3", "-B", "-m", "app.demo"]
+  "demo": ["python3", "-B", "listen_credit_fixture.py", "demo"]
 }
